@@ -1,5 +1,5 @@
 """Junta os alertas da Defesa Civil (Idap) e os avisos do INMET num arquivo pequeno para o app.
-Roda no GitHub (.github/workflows/alertas.yml). Versao de 07/12/2026. So usa a biblioteca padrao do Python."""
+Roda no GitHub (.github/workflows/alertas.yml). Versao de 07/12/2026 (v4, arquivo mais leve). So usa a biblioteca padrao do Python."""
 import datetime as dt, gzip, json, re, sys, time, urllib.request
 import xml.etree.ElementTree as ET
 
@@ -68,7 +68,7 @@ def simplificar(p, tol):
     return [p[i] for i in sorted(manter)]
 
 
-def poligono(s, tol):
+def poligono(s, tol, limite):
     pts = []
     for par in s.split():
         try:
@@ -78,7 +78,12 @@ def poligono(s, tol):
         pts.append((la, lo))
     if len(pts) < 3:
         return None
-    return [round(v, 3) for q in simplificar(pts, tol) for v in q]
+    # Contornos muito detalhados deixam o arquivo pesado para TV Box: simplifica ate caber no limite de pontos
+    p = simplificar(pts, tol)
+    while len(p) > limite and tol < 0.2:
+        tol *= 1.5
+        p = simplificar(pts, tol)
+    return [round(v, 3) for q in p for v in q] if len(p) >= 3 else None
 
 
 def ler_alerta(al, fonte, tol):
@@ -97,19 +102,22 @@ def ler_alerta(al, fonte, tol):
     pol, cod = [], set()
     for area in filhos(info, "area"):
         for p in filhos(area, "polygon"):
-            q = poligono(p.text or "", tol)
+            q = poligono(p.text or "", tol, 40 if fonte == "Defesa Civil" else 120)
             if q:
                 pol.append(q)
         if fonte == "Defesa Civil":
             for g in filhos(area, "geocode"):
                 cod.update(re.findall(r"\b\d{7}\b", txt(g, "value")))
+    if cod and len(pol) > 5:
+        # Com o codigo do municipio, o app ja acha a cidade: ficam so os 5 maiores contornos
+        pol = sorted(pol, key=lambda q: (max(q[::2]) - min(q[::2])) * (max(q[1::2]) - min(q[1::2])), reverse=True)[:5]
     if not pol and not cod:
         return None, troca
     texto = txt(info, "description") or txt(info, "headline")
     inst = txt(info, "instruction")
     if inst and inst not in texto:
         texto += " " + inst
-    return {"id": ident, "f": fonte, "e": txt(info, "event") or txt(info, "headline")[:80] or "Alerta", "t": texto[:500],
+    return {"id": ident, "f": fonte, "e": txt(info, "event") or txt(info, "headline")[:80] or "Alerta", "t": texto[:350],
             "n": NIVEL.get(txt(info, "severity"), 2), "s": seg(txt(info, "onset") or txt(info, "effective") or txt(al, "sent")),
             "x": fim, "p": pol, "m": sorted(cod)}, troca
 
@@ -161,7 +169,7 @@ def coletar(fonte, url, velhos, tol):
     if itens and not alertas:
         raise RuntimeError("feed veio num formato desconhecido")
     # O INMET lista tudo que esta valendo; o feed da Idap guarda so umas 12 h
-    res = {a["id"]: a for a in velhos if a["f"] == fonte} if fonte == "Defesa Civil" else {}
+    res = {a["id"]: a for a in velhos if a["f"] == fonte and sum(map(len, a["p"])) < 4000} if fonte == "Defesa Civil" else {}
     fora = set()
     for al in alertas:
         r, troca = ler_alerta(al, fonte, tol)
