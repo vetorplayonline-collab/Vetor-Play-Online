@@ -1,0 +1,55 @@
+name: Gerar APK de teste
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ "projeto-teste.zip" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Abrir o projeto
+        run: |
+          mkdir -p src && unzip -q -o projeto-teste.zip -d src
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Chave de assinatura
+        env:
+          KS_B64: ${{ secrets.VETOR_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/vetorplay.jks"
+            echo "VETOR_KEYSTORE=$RUNNER_TEMP/vetorplay.jks" >> "$GITHUB_ENV"
+            echo "Usando a chave fixa da Vetor Play Online"
+          else
+            echo "AVISO: chave nao cadastrada; APK sai com chave de teste"
+          fi
+
+      - name: Compilar APK
+        working-directory: src
+        env:
+          VETOR_TESTE: "1"
+          VETOR_KEYSTORE_PASS: ${{ secrets.VETOR_KEYSTORE_PASS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          mkdir -p ../saida
+          cp app/build/outputs/apk/release/app-release.apk ../saida/VetorPlay-TESTE.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VetorPlay-TESTE-apk
+          path: saida/VetorPlay-TESTE.apk
