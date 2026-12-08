@@ -1,0 +1,43 @@
+name: Gerar Windows de teste
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ "projeto-windows-teste.zip" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Abrir o projeto
+        shell: pwsh
+        run: Expand-Archive projeto-windows-teste.zip -DestinationPath src -Force
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Gerar instalador
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          $pj = Get-ChildItem src -Recurse -Depth 2 -Filter package.json | Select-Object -First 1
+          Set-Location $pj.DirectoryName
+          npm version 1.0.1 --no-git-tag-version --allow-same-version
+          if ($LASTEXITCODE) { exit 1 }
+          npm install
+          if ($LASTEXITCODE) { exit 1 }
+          npm run dist
+          if ($LASTEXITCODE) { exit 1 }
+          $exe = Get-ChildItem . -Recurse -Filter VetorPlayOnline-Setup.exe | Select-Object -First 1
+          if (-not $exe) { throw 'Instalador nao encontrado' }
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE/saida" | Out-Null
+          Copy-Item $exe.FullName "$env:GITHUB_WORKSPACE/saida/VetorPlayOnline-Windows-TESTE.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VetorPlay-Windows-TESTE
+          path: saida/VetorPlayOnline-Windows-TESTE.exe
